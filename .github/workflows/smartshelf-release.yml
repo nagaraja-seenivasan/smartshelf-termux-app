@@ -1,0 +1,60 @@
+# Builds the Termux that SmartShelf installs: the release named in smartshelf/version, with SmartShelf's one change
+# (smartshelf/change.py), published as a release of this fork. Runs when that version is merged, or by hand to build it again.
+name: SmartShelf, build Termux
+
+on:
+  push:
+    branches: [master]
+    paths: [smartshelf/version]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: smartshelf-release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: fork
+      - name: Read the version
+        run: |
+          tag=$(cat fork/smartshelf/version)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $tag"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "NAME=$tag-smartshelf.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          repository: termux/termux-app
+          ref: refs/tags/${{ env.TAG }}
+          path: termux
+      - name: Make SmartShelf's change
+        run: |
+          python3 fork/smartshelf/change.py termux
+          # Gradle before 7.3 needs Java 11; newer Termux needs 17.
+          gradle=$(sed -n 's/.*gradle-\([0-9]*\.[0-9]*\).*/\1/p' termux/gradle/wrapper/gradle-wrapper.properties)
+          java=11
+          [ "$(printf '%s\n7.3\n' "$gradle" | sort -V | head -n 1)" = 7.3 ] && java=17
+          echo "JAVA=$java" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA }}
+      - name: Build
+        working-directory: termux
+        run: |
+          export TERMUX_APP_VERSION_NAME="${TAG#v}+smartshelf.$GITHUB_RUN_NUMBER" TERMUX_APK_VERSION_TAG="$NAME"
+          export TERMUX_PACKAGE_VARIANT=apt-android-7
+          ./gradlew assembleDebug
+          cd app/build/outputs/apk/debug
+          sha256sum -- *.apk | tee sha256sums
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$NAME" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "$NAME" \
+            --notes "Termux $TAG for SmartShelf: termux/termux-app at that tag, with smartshelf/change.py." \
+            termux/app/build/outputs/apk/debug/*.apk termux/app/build/outputs/apk/debug/sha256sums
