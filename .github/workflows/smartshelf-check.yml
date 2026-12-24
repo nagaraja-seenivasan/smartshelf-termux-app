@@ -1,0 +1,24 @@
+# Looks for a new Termux release and asks about it with a pull request. Merging it is the go: smartshelf-release.yml then
+# builds that release. Closing it means no, and the same version isn't asked about again.
+name: SmartShelf, look for a new Termux
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: smartshelf-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Ask about a new release
+        run: bash smartshelf/check.sh
